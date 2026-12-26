@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.5](https://github.com/andrewshell/fedwikifeeds/compare/fedwikifeeds-v0.9.4...fedwikifeeds-v0.9.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* stop downloading unchanged wiki files again ([a277013](https://github.com/andrewshell/fedwikifeeds/commit/a2770130e0bbd84224454e51b14061a081c9092a))
+
 ## [0.9.4](https://github.com/andrewshell/fedwikifeeds/compare/fedwikifeeds-v0.9.3...fedwikifeeds-v0.9.4) (2026-12-26)
 
 
