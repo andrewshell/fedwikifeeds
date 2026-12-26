@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.3](https://github.com/andrewshell/fedwikifeeds/compare/fedwikifeeds-v0.9.2...fedwikifeeds-v0.9.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* replace request and node-fetch with native fetch ([6087d38](https://github.com/andrewshell/fedwikifeeds/commit/6087d38310fa8cb0bb33a9c72cd90436cce97e70))
+* replace river page libraries and add a content security policy ([1660fad](https://github.com/andrewshell/fedwikifeeds/commit/1660fad8757132d5707d8bc8fb11ae10ec7b7048))
+* restore daily new-site discovery ([d28f8d5](https://github.com/andrewshell/fedwikifeeds/commit/d28f8d5b26778e11bd40548c5dc402d898f25069))
+* run on Node 26 ([8d6e9db](https://github.com/andrewshell/fedwikifeeds/commit/8d6e9db1b24d398ede39e4fea8f4810d161cc350))
+
 ## [0.9.2](https://github.com/andrewshell/fedwikifeeds/compare/fedwikifeeds-v0.9.1...fedwikifeeds-v0.9.2) (2026-12-26)
 
 
