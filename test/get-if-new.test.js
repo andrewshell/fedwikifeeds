@@ -1,11 +1,12 @@
 const assert = require('node:assert');
 const { afterEach, beforeEach, describe, it, mock } = require('node:test');
 const { settle } = require('./setup');
-const fetch = mock.method(global, 'fetch', async () => { throw new Error('unexpected fetch'); });
 
 const { Cacheism } = require('@andrewshell/cacheism');
 const factory = require('../lib/get-if-new');
 const log = require('../lib/log');
+
+const fetch = mock.fn();
 
 const START = new Date('2022-01-01T00:00:00.000Z').getTime();
 
@@ -44,7 +45,7 @@ describe('get-if-new', () => {
     fetch.mock.resetCalls();
     mock.timers.enable({ apis: ['Date', 'setTimeout'], now: START });
     cache = new Cacheism(Cacheism.store.memory());
-    getIfNew = factory(cache);
+    getIfNew = factory(cache, fetch);
   });
 
   afterEach(() => {
@@ -169,7 +170,40 @@ describe('get-if-new', () => {
     });
   });
 
+  it('refuses private addresses unless told otherwise', async () => {
+    mock.timers.reset();
+    const errorSpy = mock.method(log, 'error', () => {});
+
+    const c = await factory(cache).json('http', '127.0.0.1:4999', 'p.json', Cacheism.Status.cacheOnFail);
+
+    assert.strictEqual(c.isMiss, true);
+    assert.strictEqual(errorSpy.mock.calls[0].arguments[2], 'ENOTPUBLIC');
+  });
+
   describe('rate limiting', () => {
+    async function startTimes(domains) {
+      const starts = [];
+      fetch.mock.mockImplementation(async () => {
+        starts.push(Date.now() - START);
+        return response(200, {});
+      });
+      const all = Promise.all(domains.map((domain, i) => getIfNew.json('http', domain, `p${i}`, Cacheism.Status.onlyFresh)));
+      for (let second = 0; second <= domains.length; second++) {
+        await settle();
+        mock.timers.tick(1000);
+      }
+      await all;
+      return starts;
+    }
+
+    it('spaces parallel requests to one domain a second apart', async () => {
+      assert.deepStrictEqual(await startTimes(['a', 'a', 'a', 'a']), [0, 1000, 2000, 3000]);
+    });
+
+    it('does not make one domain wait for another domain\'s queue', async () => {
+      assert.deepStrictEqual(await startTimes(['a', 'a', 'a', 'b']), [0, 1000, 1000, 2000]);
+    });
+
     it('throttles requests to at most one per second', async () => {
       fetch.mock.mockImplementation(async () => (response(200, { n: 1 }, 'e')));
 

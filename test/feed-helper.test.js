@@ -89,7 +89,8 @@ describe('feed-helper', () => {
       assert.ok(result.data.includes('Peers of example.com'));
       assert.ok(result.data.includes('peer1.com'));
       assert.ok(result.data.includes('peer2.com'));
-      assert.ok(fedwikiHelper.saveAllFeeds.mock.callCount() > 0);
+      assert.deepStrictEqual(fedwikiHelper.suggestFeeds.mock.calls[0].arguments, [['peer1.com', 'peer2.com']]);
+      assert.strictEqual(fedwikiHelper.saveAllFeeds.mock.callCount(), 0);
     });
   });
 
@@ -108,6 +109,7 @@ describe('feed-helper', () => {
       assert.ok(result.data.includes('member.com'));
       // buildOpml turns & into &amp;
       assert.ok(result.data.includes('Us &amp; Them'));
+      assert.deepStrictEqual(fedwikiHelper.suggestFeeds.mock.calls[0].arguments, [['member.com']]);
     });
   });
 

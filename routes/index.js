@@ -1,10 +1,12 @@
 const config = require('../config');
+const createError = require('http-errors');
 const express = require('express');
 const router = express.Router();
 const fedwikiHelper = require('../lib/fedwiki-helper');
 const feedHelper = require('../lib/feed-helper');
 const csv = require('csv/sync');
 const dayjs = require('../lib/day.js');
+const { isHostname } = require('../lib/util');
 
 const log = require('../lib/log');
 const logPrefix = 'routes/index ';
@@ -42,6 +44,24 @@ function sendCachedOutput(req, res, cacheRes, contentType) {
     res.status(200).send(cacheRes.data);
   }
 }
+
+// The update loop refreshes watched rosters, so skip pages that turn out to list no wikis.
+async function watchRoster(req, roster) {
+  if (roster.isMiss || 0 === roster.data.domains.length) {
+    return;
+  }
+  const allrosters = (await fedwikiHelper.fetchAllRosters()).data;
+  allrosters[`${req.params.domain}/${req.params.page}`] = {
+    domain: req.params.domain,
+    page: req.params.page,
+    lastRequest: dayjs().toISOString()
+  };
+  await fedwikiHelper.saveAllRosters(allrosters);
+}
+
+router.param('domain', function (req, res, next, domain) {
+  next(isHostname(domain) ? undefined : createError(404));
+});
 
 /**
  * Home
@@ -186,58 +206,31 @@ router.get('/:domain/:page/roster.html', asyncHandler(async function (req, res, 
 }));
 
 router.get('/:domain/:page/roster.opml', asyncHandler(async function (req, res, next) {
-  let allrosters = (await fedwikiHelper.fetchAllRosters()).data;
-  allrosters[`${req.params.domain}/${req.params.page}`] = {
-    domain: req.params.domain,
-    page: req.params.page,
-    lastRequest: dayjs().toISOString()
-  };
-  await fedwikiHelper.saveAllRosters(allrosters);
-
+  const roster = await fedwikiHelper.fetchRoster(req.params.domain, req.params.page, Cacheism.Status.preferCache);
+  await watchRoster(req, roster);
   const output = await feedHelper.fetchRosterOpml(req.params.domain, req.params.page, Cacheism.Status.preferCache);
   sendCachedOutput(req, res, output, 'text/xml');
 }));
 
 router.get('/:domain/:page/roster.js', asyncHandler(async function (req, res, next) {
-  let allrosters = (await fedwikiHelper.fetchAllRosters()).data;
-  allrosters[`${req.params.domain}/${req.params.page}`] = {
-    domain: req.params.domain,
-    page: req.params.page,
-    lastRequest: dayjs().toISOString()
-  };
-  await fedwikiHelper.saveAllRosters(allrosters);
-
   const callback = safeCallback(req);
   const roster = await fedwikiHelper.fetchRoster(req.params.domain, req.params.page, Cacheism.Status.preferCache);
+  await watchRoster(req, roster);
   const output = await feedHelper.fetchRiver(`Roster from ${req.params.domain}/${req.params.page}`, roster.data.domains);
   const json = JSON.stringify(output.data, null, 2);
   sendCachedOutput(req, res, cache.hit(output.cacheName, `${callback}(${json});`), 'application/javascript');
 }));
 
 router.get('/:domain/:page/roster.json', asyncHandler(async function (req, res, next) {
-  let allrosters = (await fedwikiHelper.fetchAllRosters()).data;
-  allrosters[`${req.params.domain}/${req.params.page}`] = {
-    domain: req.params.domain,
-    page: req.params.page,
-    lastRequest: dayjs().toISOString()
-  };
-  await fedwikiHelper.saveAllRosters(allrosters);
-
   const roster = await fedwikiHelper.fetchRoster(req.params.domain, req.params.page, Cacheism.Status.preferCache);
+  await watchRoster(req, roster);
   const output = await feedHelper.fetchRiver(`Roster from ${req.params.domain}/${req.params.page}`, roster.data.domains);
   sendCachedOutput(req, res, output, 'application/json');
 }));
 
 router.get('/:domain/:page/roster.csv', asyncHandler(async function (req, res, next) {
-  let allrosters = (await fedwikiHelper.fetchAllRosters()).data;
-  allrosters[`${req.params.domain}/${req.params.page}`] = {
-    domain: req.params.domain,
-    page: req.params.page,
-    lastRequest: dayjs().toISOString()
-  };
-  await fedwikiHelper.saveAllRosters(allrosters);
-
   const roster = await fedwikiHelper.fetchRoster(req.params.domain, req.params.page, Cacheism.Status.preferCache);
+  await watchRoster(req, roster);
   const output = await feedHelper.fetchRiver(`Roster from ${req.params.domain}/${req.params.page}`, roster.data.domains);
   const flattened = output.data.updatedFeeds.updatedFeed.reduce((items, feed) => {
     for (let item of feed.item) {
