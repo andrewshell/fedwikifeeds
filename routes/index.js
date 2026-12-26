@@ -65,7 +65,7 @@ router.get('/river.html', asyncHandler(async function (req, res, next) {
     title: `Federated Wiki River`,
     description: `A river of updates from across the Federated Wiki network.`,
     opmlList: `/river.opml`,
-    jsonFeed: `/river.js`
+    jsonFeed: `/river.json`
   });
 }));
 
@@ -134,7 +134,7 @@ router.get('/:domain/peers.html', asyncHandler(async function (req, res, next) {
     title: `Peers of ${req.params.domain}`,
     description: `A river of updates from peers of ${req.params.domain}.`,
     opmlList: `/${req.params.domain}/peers.opml`,
-    jsonFeed: `/${req.params.domain}/peers.js`
+    jsonFeed: `/${req.params.domain}/peers.json`
   });
 }));
 
@@ -181,7 +181,7 @@ router.get('/:domain/:page/roster.html', asyncHandler(async function (req, res, 
     title: roster.data.title,
     description: roster.data.description,
     opmlList: `/${req.params.domain}/${req.params.page}/roster.opml`,
-    jsonFeed: `/${req.params.domain}/${req.params.page}/roster.js`
+    jsonFeed: `/${req.params.domain}/${req.params.page}/roster.json`
   });
 }));
 

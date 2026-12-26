@@ -1,5 +1,6 @@
 const config = require('./config');
 const createError = require('http-errors');
+const { randomUUID } = require('crypto');
 const fedwikiHelper = require('./lib/fedwiki-helper');
 const feedHelper = require('./lib/feed-helper');
 const everyMinute = require('./lib/every-minute');
@@ -18,11 +19,26 @@ const app = express();
 
 // view engine setup
 const hbs  = require('hbs');
-hbs.registerHelper('raw', function (options) { return options.fn(this); });
 hbs.registerHelper('json', function (options) { return JSON.stringify(options, null, 2) });
 
 app.set('view engine', 'hbs');
 app.set('views', path.join(__dirname, 'views'));
+
+// A nonce rather than 'self': the JSONP routes would let injected markup load same-origin scripts.
+app.use(function(req, res, next) {
+  res.locals.nonce = randomUUID();
+  res.set('Content-Security-Policy', [
+    "default-src 'none'",
+    `script-src 'nonce-${res.locals.nonce}'`,
+    "style-src 'self'",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "img-src 'self' https://www.google.com https://*.gstatic.com",
+    "base-uri 'none'",
+    "form-action 'none'"
+  ].join('; '));
+  next();
+});
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
