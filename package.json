@@ -30,7 +30,7 @@
     "node": ">=26"
   },
   "dependencies": {
-    "@andrewshell/cacheism": "^3.0.1",
+    "@andrewshell/cacheism": "^3.0.2",
     "csv": "^6.0.5",
     "dayjs": "^1.10.7",
     "express": "^5.3.0",
