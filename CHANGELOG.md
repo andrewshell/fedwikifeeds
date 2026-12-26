@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.4](https://github.com/andrewshell/fedwikifeeds/compare/fedwikifeeds-v0.9.3...fedwikifeeds-v0.9.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* harden requests to remote wikis ([614decb](https://github.com/andrewshell/fedwikifeeds/commit/614decbd9dee89f8548149e9bb7ecc9e55365afc))
+* replace outdated dependencies ([89b2224](https://github.com/andrewshell/fedwikifeeds/commit/89b2224ff13ec6c1d56d9efb9516f88296be2826))
+* stop concurrent requests from failing with a 500 ([5ec5271](https://github.com/andrewshell/fedwikifeeds/commit/5ec5271f2a604e225e996fed1735439920014ee0))
+
 ## [0.9.3](https://github.com/andrewshell/fedwikifeeds/compare/fedwikifeeds-v0.9.2...fedwikifeeds-v0.9.3) (2026-12-26)
 
 
