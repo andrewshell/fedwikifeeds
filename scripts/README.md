@@ -1,5 +1,9 @@
 # Scripts
 
+Merging a release-please PR publishes the image automatically (the
+`publish-image` job in `.github/workflows/release-please.yml`). Use this script
+to publish by hand.
+
 ## docker-build-push.sh
 
 Builds a Docker image for fedwikifeeds and pushes it to the GitHub Container
