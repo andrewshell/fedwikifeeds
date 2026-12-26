@@ -3,9 +3,9 @@ const { Cacheism } = require('@andrewshell/cacheism');
 // fedwiki-helper is the data layer; mock it so feed-helper is tested in isolation.
 jest.mock('../lib/fedwiki-helper');
 
-// daverss.cloudPing makes a real network call; stub only that, keep buildRssFeed real.
-jest.mock('daverss', () => {
-  const actual = jest.requireActual('daverss');
+// cloudPing makes a real network call; stub only that, keep buildRss real.
+jest.mock('../lib/rss', () => {
+  const actual = jest.requireActual('../lib/rss');
   return { ...actual, cloudPing: jest.fn() };
 });
 
@@ -26,7 +26,7 @@ function reload() {
   const c = require('@andrewshell/cacheism');
   c.Cacheism.store.filesystem = c.Cacheism.store.memory;
   fedwikiHelper = require('../lib/fedwiki-helper');
-  rss = require('daverss');
+  rss = require('../lib/rss');
   feedHelper = require('../lib/feed-helper');
 }
 
@@ -116,7 +116,7 @@ describe('feed-helper', () => {
 
       expect(result.data).toContain('Team Roster');
       expect(result.data).toContain('member.com');
-      // util.escapeXml turns & into &amp;
+      // buildOpml turns & into &amp;
       expect(result.data).toContain('Us &amp; Them');
     });
   });
