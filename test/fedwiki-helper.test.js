@@ -312,7 +312,6 @@ describe('fedwiki-helper', () => {
 
   describe('mergeSearchRoster', () => {
     const NOW = new Date('2022-06-15T00:00:00.000Z').getTime();
-    const DAY = 24 * 60 * 60 * 1000;
 
     beforeEach(async () => {
       jest.useFakeTimers();
@@ -324,19 +323,9 @@ describe('fedwiki-helper', () => {
       jest.useRealTimers();
     });
 
-    function onlineLog(data, createdMsAgo) {
-      return { isHit: true, isMiss: false, data, created: new Date(NOW - createdMsAgo) };
+    function onlineLog(data) {
+      return { isHit: true, isMiss: false, data, created: new Date(NOW) };
     }
-
-    it('does nothing when the online log was refreshed within the last day', async () => {
-      mockGetIfNew.text.mockResolvedValue(onlineLog('foo\tnew.com', DAY / 2));
-
-      const result = await fedwikiHelper.mergeSearchRoster();
-
-      expect(result).toEqual([]);
-      const all = await fedwikiHelper.fetchAllFeeds();
-      expect(all.data['new.com']).toBeUndefined();
-    });
 
     it('does nothing when the online log is a miss', async () => {
       mockGetIfNew.text.mockResolvedValue(miss());
@@ -347,15 +336,18 @@ describe('fedwiki-helper', () => {
     });
 
     it('adds new domains from the log, skipping comments and known domains', async () => {
-      // Stale log (2 days old) so the merge actually runs.
       mockGetIfNew.text.mockResolvedValue(
-        onlineLog('#comment\n\nfoo\tnew.com\nbar\texisting.com', 2 * DAY)
+        onlineLog('#comment\n\nfoo\tnew.com\nbar\texisting.com')
       );
       // homepageUrl -> fetchSitemap needs a sitemap response.
       mockGetIfNew.json.mockResolvedValue(hit([]));
 
       await fedwikiHelper.mergeSearchRoster();
 
+      // cacheOnFail fetches every time; a cache-only status would never see new sites.
+      expect(mockGetIfNew.text).toHaveBeenCalledWith(
+        'http', 'search.federatedwiki.org:3030', 'logs/online', Cacheism.Status.cacheOnFail
+      );
       const all = await fedwikiHelper.fetchAllFeeds();
       expect(all.data['new.com']).toBeDefined();
       expect(all.data['new.com'].active).toBe(true);
