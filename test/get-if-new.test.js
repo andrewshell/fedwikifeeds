@@ -1,4 +1,7 @@
-const fetch = global.fetch = jest.fn();
+const assert = require('node:assert');
+const { afterEach, beforeEach, describe, it, mock } = require('node:test');
+const { settle } = require('./setup');
+const fetch = mock.method(global, 'fetch', async () => { throw new Error('unexpected fetch'); });
 
 const { Cacheism } = require('@andrewshell/cacheism');
 const factory = require('../lib/get-if-new');
@@ -20,10 +23,8 @@ function response(status, body, etag) {
     headers: {
       get: (name) => (name.toLowerCase() === 'etag' ? (etag === undefined ? null : etag) : null),
     },
-    json: jest.fn().mockResolvedValue(body),
-    text: jest
-      .fn()
-      .mockResolvedValue(typeof body === 'string' ? body : JSON.stringify(body)),
+    json: async () => body,
+    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
   };
 }
 
@@ -40,147 +41,141 @@ describe('get-if-new', () => {
   }
 
   beforeEach(() => {
-    jest.useFakeTimers();
-    jest.setSystemTime(START);
+    fetch.mock.resetCalls();
+    mock.timers.enable({ apis: ['Date', 'setTimeout'], now: START });
     cache = new Cacheism(Cacheism.store.memory());
     getIfNew = factory(cache);
   });
 
   afterEach(() => {
-    jest.clearAllTimers();
-    jest.useRealTimers();
-    jest.restoreAllMocks();
+    mock.timers.reset();
+    log.error.mock?.restore();
   });
 
   describe('name', () => {
     it('builds the cache name from domain, scheme and path (sanitized by Cacheism)', () => {
       // Cacheism v3 replaces runs of non-alphanumeric chars with a single dash.
-      expect(getIfNew.name('http', 'Example.com', 'page.json')).toBe(
-        'Example-com/http-page-json'
-      );
+      assert.strictEqual(getIfNew.name('http', 'Example.com', 'page.json'), 'Example-com/http-page-json');
     });
   });
 
   describe('json', () => {
     it('returns a Hit with the parsed body and ETag on a 200', async () => {
-      fetch.mockResolvedValue(response(200, { foo: 'bar' }, 'etag-1'));
+      fetch.mock.mockImplementation(async () => (response(200, { foo: 'bar' }, 'etag-1')));
 
       const c = await getIfNew.json('http', 'example.com', 'p.json', Cacheism.Status.onlyFresh);
 
-      expect(c.isHit).toBe(true);
-      expect(c.data).toEqual({ foo: 'bar' });
-      expect(c.etag).toBe('etag-1');
-      expect(fetch).toHaveBeenCalledWith(
-        'http://example.com/p.json',
-        expect.objectContaining({ headers: {}, signal: expect.anything() })
-      );
+      assert.strictEqual(c.isHit, true);
+      assert.deepStrictEqual(c.data, { foo: 'bar' });
+      assert.strictEqual(c.etag, 'etag-1');
+      const [url, options] = fetch.mock.calls[0].arguments;
+      assert.strictEqual(url, 'http://example.com/p.json');
+      assert.deepStrictEqual(options.headers, {});
+      assert.ok(options.signal instanceof AbortSignal);
     });
 
     it('sends If-None-Match and keeps the cached value on a 304', async () => {
       await seed('http', 'example.com', 'p.json', { cached: true }, 'old-etag');
-      fetch.mockResolvedValue(response(304));
+      fetch.mock.mockImplementation(async () => (response(304)));
 
       const c = await getIfNew.json('http', 'example.com', 'p.json', Cacheism.Status.onlyFresh);
 
-      expect(fetch).toHaveBeenCalledWith(
-        'http://example.com/p.json',
-        expect.objectContaining({ headers: { 'If-None-Match': 'old-etag' } })
-      );
-      expect(c.isHit).toBe(true);
-      expect(c.data).toEqual({ cached: true });
+      assert.deepStrictEqual(fetch.mock.calls[0].arguments[1].headers, { 'If-None-Match': 'old-etag' });
+      assert.strictEqual(c.isHit, true);
+      assert.deepStrictEqual(c.data, { cached: true });
     });
 
     it('keeps the cached value on a 404', async () => {
       await seed('http', 'example.com', 'p.json', { cached: true }, 'e');
-      fetch.mockResolvedValue(response(404));
+      fetch.mock.mockImplementation(async () => (response(404)));
 
       const c = await getIfNew.json('http', 'example.com', 'p.json', Cacheism.Status.onlyFresh);
 
-      expect(c.isHit).toBe(true);
-      expect(c.data).toEqual({ cached: true });
+      assert.strictEqual(c.isHit, true);
+      assert.deepStrictEqual(c.data, { cached: true });
     });
 
     it('logs and keeps the cached value on an unexpected status', async () => {
-      const errorSpy = jest.spyOn(log, 'error').mockImplementation(() => {});
+      const errorSpy = mock.method(log, 'error', () => {});
       await seed('http', 'example.com', 'p.json', { cached: true }, 'e');
-      fetch.mockResolvedValue(response(500));
+      fetch.mock.mockImplementation(async () => (response(500)));
 
       const c = await getIfNew.json('http', 'example.com', 'p.json', Cacheism.Status.onlyFresh);
 
-      expect(errorSpy).toHaveBeenCalled();
-      expect(c.isHit).toBe(true);
-      expect(c.data).toEqual({ cached: true });
+      assert.ok(errorSpy.mock.callCount() > 0);
+      assert.strictEqual(c.isHit, true);
+      assert.deepStrictEqual(c.data, { cached: true });
     });
 
     it('falls back to the cached value when the fetch throws under cacheOnFail', async () => {
-      jest.spyOn(log, 'error').mockImplementation(() => {});
+      mock.method(log, 'error', () => {});
       await seed('http', 'example.com', 'p.json', { old: 1 }, 'e1');
-      fetch.mockRejectedValue(new Error('network fail'));
+      fetch.mock.mockImplementation(async () => { throw new Error('network fail'); });
 
       const c = await getIfNew.json('http', 'example.com', 'p.json', Cacheism.Status.cacheOnFail);
 
-      expect(c.isHit).toBe(true);
-      expect(c.data).toEqual({ old: 1 });
+      assert.strictEqual(c.isHit, true);
+      assert.deepStrictEqual(c.data, { old: 1 });
     });
 
     it('defaults to cacheOnFail when no cache preference is given', async () => {
-      fetch.mockResolvedValue(response(200, { n: 1 }, 'e'));
+      fetch.mock.mockImplementation(async () => (response(200, { n: 1 }, 'e')));
 
       const c = await getIfNew.json('http', 'example.com', 'p.json');
 
-      expect(c.isHit).toBe(true);
-      expect(c.data).toEqual({ n: 1 });
+      assert.strictEqual(c.isHit, true);
+      assert.deepStrictEqual(c.data, { n: 1 });
     });
 
     // Empty cache + failure. See "NOTE ON CACHEISM" above.
     it('returns a Miss on a 404 against an empty cache', async () => {
-      fetch.mockResolvedValue(response(404));
+      fetch.mock.mockImplementation(async () => (response(404)));
 
       const c = await getIfNew.json('http', 'example.com', 'missing.json', Cacheism.Status.onlyFresh);
 
-      expect(c.isMiss).toBe(true);
+      assert.strictEqual(c.isMiss, true);
     });
 
     it('returns a Miss when the fetch throws under onlyFresh', async () => {
-      jest.spyOn(log, 'error').mockImplementation(() => {});
-      fetch.mockRejectedValue(new Error('network fail'));
+      mock.method(log, 'error', () => {});
+      fetch.mock.mockImplementation(async () => { throw new Error('network fail'); });
 
       const c = await getIfNew.json('http', 'example.com', 'p.json', Cacheism.Status.onlyFresh);
 
-      expect(c.isMiss).toBe(true);
+      assert.strictEqual(c.isMiss, true);
     });
   });
 
   describe('text', () => {
     it('returns a Hit with the response text on a 200', async () => {
-      fetch.mockResolvedValue(response(200, 'plain text body', 'etag-t'));
+      fetch.mock.mockImplementation(async () => (response(200, 'plain text body', 'etag-t')));
 
       const c = await getIfNew.text('http', 'example.com', 'log.txt', Cacheism.Status.onlyFresh);
 
-      expect(c.isHit).toBe(true);
-      expect(c.data).toBe('plain text body');
-      expect(c.etag).toBe('etag-t');
+      assert.strictEqual(c.isHit, true);
+      assert.strictEqual(c.data, 'plain text body');
+      assert.strictEqual(c.etag, 'etag-t');
     });
 
     it('falls back to the cached text when the fetch throws under cacheOnFail', async () => {
-      jest.spyOn(log, 'error').mockImplementation(() => {});
+      mock.method(log, 'error', () => {});
       await seed('http', 'example.com', 'log.txt', 'cached log', 'e');
-      fetch.mockRejectedValue(new Error('boom'));
+      fetch.mock.mockImplementation(async () => { throw new Error('boom'); });
 
       const c = await getIfNew.text('http', 'example.com', 'log.txt', Cacheism.Status.cacheOnFail);
 
-      expect(c.isHit).toBe(true);
-      expect(c.data).toBe('cached log');
+      assert.strictEqual(c.isHit, true);
+      assert.strictEqual(c.data, 'cached log');
     });
   });
 
   describe('rate limiting', () => {
     it('throttles requests to at most one per second', async () => {
-      fetch.mockResolvedValue(response(200, { n: 1 }, 'e'));
+      fetch.mock.mockImplementation(async () => (response(200, { n: 1 }, 'e')));
 
       // First request goes out immediately and records the fetch time.
       await getIfNew.json('http', 'd', 'p1', Cacheism.Status.onlyFresh);
-      expect(fetch).toHaveBeenCalledTimes(1);
+      assert.strictEqual(fetch.mock.callCount(), 1);
 
       // Second request, issued at the same instant, must wait out the 1s rate.
       const second = getIfNew.json('http', 'd', 'p2', Cacheism.Status.onlyFresh);
@@ -189,13 +184,13 @@ describe('get-if-new', () => {
         settled = true;
       });
 
-      await Promise.resolve();
-      expect(settled).toBe(false);
-      expect(fetch).toHaveBeenCalledTimes(1);
+      await settle();
+      assert.strictEqual(settled, false);
+      assert.strictEqual(fetch.mock.callCount(), 1);
 
-      await jest.advanceTimersByTimeAsync(1000);
+      mock.timers.tick(1000);
       await second;
-      expect(fetch).toHaveBeenCalledTimes(2);
+      assert.strictEqual(fetch.mock.callCount(), 2);
     });
   });
 });
