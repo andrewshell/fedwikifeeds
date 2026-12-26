@@ -1,6 +1,8 @@
 const assert = require('node:assert');
 const { afterEach, beforeEach, describe, it, mock } = require('node:test');
+const express = require('express');
 const { settle } = require('./setup');
+const { createPublicFetch } = require('../lib/public-fetch');
 
 const { Cacheism } = require('@andrewshell/cacheism');
 const factory = require('../lib/get-if-new');
@@ -81,7 +83,7 @@ describe('get-if-new', () => {
 
       const c = await getIfNew.json('http', 'example.com', 'p.json', Cacheism.Status.onlyFresh);
 
-      assert.deepStrictEqual(fetch.mock.calls[0].arguments[1].headers, { 'If-None-Match': 'old-etag' });
+      assert.deepStrictEqual(fetch.mock.calls[0].arguments[1].headers, { 'If-None-Match': 'old-etag', 'Cache-Control': 'max-age=0' });
       assert.strictEqual(c.isHit, true);
       assert.deepStrictEqual(c.data, { cached: true });
     });
@@ -178,6 +180,33 @@ describe('get-if-new', () => {
 
     assert.strictEqual(c.isMiss, true);
     assert.strictEqual(errorSpy.mock.calls[0].arguments[2], 'ENOTPUBLIC');
+  });
+
+  it('gets a 304 from a real server when nothing changed', async () => {
+    mock.timers.reset();
+    const statuses = [];
+    const app = express().get('/p.json', (req, res) => {
+      res.on('finish', () => statuses.push(res.statusCode));
+      res.json({ n: 1 });
+    });
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+
+    try {
+      const local = createPublicFetch({ isAllowed: () => true });
+      const domain = `127.0.0.1:${server.address().port}`;
+      // A new factory each time skips the wait between requests.
+      const first = await factory(cache, local).json('http', domain, 'p.json');
+      const second = await factory(cache, local).json('http', domain, 'p.json');
+
+      assert.deepStrictEqual(statuses, [200, 304]);
+      assert.strictEqual(first.cached, false);
+      assert.strictEqual(second.cached, true);
+      assert.deepStrictEqual(second.data, { n: 1 });
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   describe('rate limiting', () => {
