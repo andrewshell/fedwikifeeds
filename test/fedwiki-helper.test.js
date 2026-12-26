@@ -1,34 +1,25 @@
+const assert = require('node:assert');
+const { afterEach, beforeEach, describe, it, mock } = require('node:test');
+const { assertCalledWith, resetModules } = require('./setup');
 const { Cacheism } = require('@andrewshell/cacheism');
 
 // get-if-new is a `factory(cache)` that fedwiki-helper invokes at require time.
 // Replace it with a controllable stub so no real network/caching happens.
 const mockGetIfNew = {
-  json: jest.fn(),
-  text: jest.fn(),
-  name: jest.fn((scheme, domain, path) => `${domain}/${scheme}-${path}`),
+  json: mock.fn(),
+  text: mock.fn(),
+  name: (scheme, domain, path) => `${domain}/${scheme}-${path}`,
 };
-jest.mock('../lib/get-if-new', () => jest.fn(() => mockGetIfNew));
-
-// Silence the npmlog wrapper. resetModules re-requires lib/log (which re-asserts
-// its log level), so silencing via test/setup.js alone is not enough here.
-jest.mock('../lib/log', () => ({
-  info: jest.fn(),
-  notice: jest.fn(),
-  warn: jest.fn(),
-  error: jest.fn(),
-}));
 
 let fedwikiHelper;
 let config;
 
-// Re-require the module with a clean registry so its module-level caches
-// (preferredScheme, allFeedsCache, allRostersCache) reset between tests. The
-// filesystem->memory store swap from test/setup.js must be re-applied because
-// resetModules hands back a fresh Cacheism.
+// Reload the module so its module-level caches (preferredScheme, allFeedsCache,
+// allRostersCache) reset between tests.
 function reload() {
-  jest.resetModules();
-  const { Cacheism } = require('@andrewshell/cacheism');
-  Cacheism.store.filesystem = Cacheism.store.memory;
+  resetModules();
+  const file = require.resolve('../lib/get-if-new');
+  require.cache[file] = { id: file, filename: file, loaded: true, exports: () => mockGetIfNew };
   config = require('../config');
   config.blacklist = [];
   fedwikiHelper = require('../lib/fedwiki-helper');
@@ -43,73 +34,74 @@ function miss() {
 }
 
 beforeEach(() => {
-  mockGetIfNew.json.mockReset();
-  mockGetIfNew.text.mockReset();
-  mockGetIfNew.name.mockImplementation((scheme, domain, path) => `${domain}/${scheme}-${path}`);
+  for (const fn of [mockGetIfNew.json, mockGetIfNew.text]) {
+    fn.mock.resetCalls();
+    fn.mock.mockImplementation(() => undefined);
+  }
   reload();
 });
 
 describe('fedwiki-helper', () => {
   describe('isActive', () => {
     it('is false for a missed sitemap', () => {
-      expect(fedwikiHelper.isActive({ isMiss: true })).toBe(false);
+      assert.strictEqual(fedwikiHelper.isActive({ isMiss: true }), false);
     });
 
     it('is false for an empty sitemap', () => {
-      expect(fedwikiHelper.isActive({ isMiss: false, data: [] })).toBe(false);
+      assert.strictEqual(fedwikiHelper.isActive({ isMiss: false, data: [] }), false);
     });
 
     it('is true for a non-empty sitemap', () => {
-      expect(fedwikiHelper.isActive({ isMiss: false, data: [{ slug: 'x' }] })).toBe(true);
+      assert.strictEqual(fedwikiHelper.isActive({ isMiss: false, data: [{ slug: 'x' }] }), true);
     });
   });
 
   describe('saveAllFeeds / fetchAllFeeds', () => {
     it('throws when saving an empty feed set', async () => {
-      await expect(fedwikiHelper.saveAllFeeds({})).rejects.toThrow('Refusing to save empty feeds cache');
+      await assert.rejects(fedwikiHelper.saveAllFeeds({}), { message: 'Refusing to save empty feeds cache' });
     });
 
     it('throws when the feed cache is empty', async () => {
-      await expect(fedwikiHelper.fetchAllFeeds()).rejects.toThrow('All Feeds Cache is empty');
+      await assert.rejects(fedwikiHelper.fetchAllFeeds(), { message: 'All Feeds Cache is empty' });
     });
 
     it('round-trips saved feeds', async () => {
       await fedwikiHelper.saveAllFeeds({ 'a.com': { text: 'a.com' } });
       const all = await fedwikiHelper.fetchAllFeeds();
-      expect(all.data).toEqual({ 'a.com': { text: 'a.com' } });
+      assert.deepStrictEqual(all.data, { 'a.com': { text: 'a.com' } });
     });
 
     it('drops feed keys that are not lower-cased', async () => {
       await fedwikiHelper.saveAllFeeds({ 'a.com': { text: 'a.com' }, 'Mixed.Com': { text: 'Mixed.Com' } });
       const all = await fedwikiHelper.fetchAllFeeds();
-      expect(Object.keys(all.data)).toEqual(['a.com']);
+      assert.deepStrictEqual(Object.keys(all.data), ['a.com']);
     });
 
     it('filters blacklisted domains on save', async () => {
       config.blacklist = ['bad.com'];
       await fedwikiHelper.saveAllFeeds({ 'a.com': { text: 'a.com' }, 'bad.com': { text: 'bad.com' } });
       const all = await fedwikiHelper.fetchAllFeeds();
-      expect(Object.keys(all.data)).toEqual(['a.com']);
+      assert.deepStrictEqual(Object.keys(all.data), ['a.com']);
     });
 
     it('memoizes the feed cache across calls', async () => {
       await fedwikiHelper.saveAllFeeds({ 'a.com': { text: 'a.com' } });
       const first = await fedwikiHelper.fetchAllFeeds();
       const second = await fedwikiHelper.fetchAllFeeds();
-      expect(second).toBe(first);
+      assert.strictEqual(second, first);
     });
   });
 
   describe('saveAllRosters / fetchAllRosters', () => {
     it('defaults to an empty object', async () => {
       const rosters = await fedwikiHelper.fetchAllRosters();
-      expect(rosters.data).toEqual({});
+      assert.deepStrictEqual(rosters.data, {});
     });
 
     it('round-trips saved rosters', async () => {
       await fedwikiHelper.saveAllRosters({ 'a.com/welcome': { domains: ['a.com'] } });
       const rosters = await fedwikiHelper.fetchAllRosters();
-      expect(rosters.data).toEqual({ 'a.com/welcome': { domains: ['a.com'] } });
+      assert.deepStrictEqual(rosters.data, { 'a.com/welcome': { domains: ['a.com'] } });
     });
   });
 
@@ -120,36 +112,35 @@ describe('fedwiki-helper', () => {
         'x.y.example.com': { text: 'x.y.example.com' },
       });
       const peers = await fedwikiHelper.fetchAllPeerDomains();
-      expect(new Set(peers)).toEqual(new Set(['a.example.com', 'x.y.example.com']));
+      assert.deepStrictEqual(new Set(peers), new Set(['a.example.com', 'x.y.example.com']));
     });
   });
 
   describe('fetchPeers', () => {
     it('maps the roll plugin sites to a domain list', async () => {
-      mockGetIfNew.json.mockResolvedValue(hit({ roll: [{ site: 'p1.com' }, { site: 'p2.com' }] }));
+      mockGetIfNew.json.mock.mockImplementation(async () => (hit({ roll: [{ site: 'p1.com' }, { site: 'p2.com' }] })));
       const peers = await fedwikiHelper.fetchPeers('example.com');
-      expect(peers.isHit).toBe(true);
-      expect(peers.data).toEqual(['p1.com', 'p2.com']);
+      assert.strictEqual(peers.isHit, true);
+      assert.deepStrictEqual(peers.data, ['p1.com', 'p2.com']);
     });
 
     it('lower-cases the requested domain before fetching', async () => {
-      mockGetIfNew.json.mockResolvedValue(hit({ roll: [{ site: 'p1.com' }] }));
+      mockGetIfNew.json.mock.mockImplementation(async () => (hit({ roll: [{ site: 'p1.com' }] })));
       await fedwikiHelper.fetchPeers('Example.COM');
-      expect(mockGetIfNew.json).toHaveBeenCalledWith('http', 'example.com', 'plugin/present/roll', expect.anything());
+      assertCalledWith(mockGetIfNew.json, 'http', 'example.com', 'plugin/present/roll', Cacheism.Status.cacheOnFail);
     });
 
     it('falls back to a self-roll default when both schemes miss', async () => {
-      mockGetIfNew.json.mockResolvedValue(miss());
+      mockGetIfNew.json.mock.mockImplementation(async () => (miss()));
       const peers = await fedwikiHelper.fetchPeers('example.com');
-      expect(peers.isHit).toBe(true);
-      expect(peers.data).toEqual(['example.com']);
+      assert.strictEqual(peers.isHit, true);
+      assert.deepStrictEqual(peers.data, ['example.com']);
     });
   });
 
   describe('fetchReferences', () => {
     it('collects the sites of reference stories', async () => {
-      mockGetIfNew.json.mockResolvedValue(
-        hit({
+      mockGetIfNew.json.mock.mockImplementation(async () => (hit({
           title: 'Page',
           story: [
             { type: 'reference', site: 'r1.com' },
@@ -157,31 +148,28 @@ describe('fedwiki-helper', () => {
             { type: 'reference', site: 'r2.com' },
             { type: 'reference', site: 'r1.com' },
           ],
-        })
-      );
+        })));
       const refs = await fedwikiHelper.fetchReferences('example.com', 'welcome-visitors');
-      expect(refs.isHit).toBe(true);
-      expect(refs.data).toEqual(['r1.com', 'r2.com']);
+      assert.strictEqual(refs.isHit, true);
+      assert.deepStrictEqual(refs.data, ['r1.com', 'r2.com']);
     });
   });
 
   describe('fetchRoster', () => {
     it('extracts domains, title and description from a roster page', async () => {
-      mockGetIfNew.json.mockResolvedValue(
-        hit({
+      mockGetIfNew.json.mock.mockImplementation(async () => (hit({
           title: 'My Roster',
           story: [{ type: 'roster', text: 'a.com\nb.com\nlocalhost:3000' }],
-        })
-      );
+        })));
       const roster = await fedwikiHelper.fetchRoster('example.com', 'my-roster');
-      expect(roster.isHit).toBe(true);
-      expect(roster.data.title).toBe('My Roster');
-      expect(roster.data.description).toBe('a.com\nb.com\nlocalhost:3000');
-      expect(roster.data.domains).toEqual(['a.com', 'b.com', 'localhost:3000']);
+      assert.strictEqual(roster.isHit, true);
+      assert.strictEqual(roster.data.title, 'My Roster');
+      assert.strictEqual(roster.data.description, 'a.com\nb.com\nlocalhost:3000');
+      assert.deepStrictEqual(roster.data.domains, ['a.com', 'b.com', 'localhost:3000']);
     });
 
     it('inlines a nested ROSTER reference', async () => {
-      mockGetIfNew.json.mockImplementation(async (scheme, domain, path) => {
+      mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => {
         if (domain === 'example.com') {
           return hit({ title: 'Top', story: [{ type: 'roster', text: 'a.com\nROSTER other.com/list' }] });
         }
@@ -191,7 +179,7 @@ describe('fedwiki-helper', () => {
         return miss();
       });
       const roster = await fedwikiHelper.fetchRoster('example.com', 'my-roster');
-      expect(new Set(roster.data.domains)).toEqual(new Set(['a.com', 'c.com', 'd.com']));
+      assert.deepStrictEqual(new Set(roster.data.domains), new Set(['a.com', 'c.com', 'd.com']));
     });
   });
 
@@ -200,12 +188,11 @@ describe('fedwiki-helper', () => {
     const DAY = 24 * 60 * 60 * 1000;
 
     beforeEach(() => {
-      jest.useFakeTimers();
-      jest.setSystemTime(NOW);
+      mock.timers.enable({ apis: ['Date'], now: NOW });
     });
 
     afterEach(() => {
-      jest.useRealTimers();
+      mock.timers.reset();
     });
 
     it('keeps only recent, non-default, non-future pages and attaches their story', async () => {
@@ -215,38 +202,38 @@ describe('fedwiki-helper', () => {
         { slug: 'too-old', title: 'Old', date: NOW - 10 * DAY },
         { slug: 'from-the-future', title: 'Future', date: NOW + DAY },
       ];
-      mockGetIfNew.json.mockImplementation(async (scheme, domain, path) => {
+      mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => {
         if (path === 'system/sitemap.json') return hit(pages);
         if (path === 'recent-page.json') return hit({ story: [{ text: 'hello', type: 'markdown' }] });
         return miss();
       });
 
       const sitemap = await fedwikiHelper.fetchSitemap('example.com');
-      expect(sitemap.isHit).toBe(true);
-      expect(sitemap.data).toHaveLength(1);
-      expect(sitemap.data[0].slug).toBe('recent-page');
-      expect(sitemap.data[0].story).toEqual([{ text: 'hello', type: 'markdown' }]);
+      assert.strictEqual(sitemap.isHit, true);
+      assert.strictEqual(sitemap.data.length, 1);
+      assert.strictEqual(sitemap.data[0].slug, 'recent-page');
+      assert.deepStrictEqual(sitemap.data[0].story, [{ text: 'hello', type: 'markdown' }]);
     });
 
     it('returns a Miss when the sitemap is not an array', async () => {
-      mockGetIfNew.json.mockImplementation(async (scheme, domain, path) => {
+      mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => {
         if (path === 'system/sitemap.json') return hit({ not: 'an array' });
         return miss();
       });
       const sitemap = await fedwikiHelper.fetchSitemap('example.com');
-      expect(sitemap.isMiss).toBe(true);
+      assert.strictEqual(sitemap.isMiss, true);
     });
   });
 
   describe('homepageUrl', () => {
     it('uses the scheme that successfully served the sitemap', async () => {
-      mockGetIfNew.json.mockImplementation(async (scheme) => (scheme === 'http' ? hit([]) : miss()));
-      expect(await fedwikiHelper.homepageUrl('example.com')).toBe('http://example.com');
+      mockGetIfNew.json.mock.mockImplementation(async (scheme) => (scheme === 'http' ? hit([]) : miss()));
+      assert.strictEqual(await fedwikiHelper.homepageUrl('example.com'), 'http://example.com');
     });
 
     it('falls through to https when http misses', async () => {
-      mockGetIfNew.json.mockImplementation(async (scheme) => (scheme === 'https' ? hit([]) : miss()));
-      expect(await fedwikiHelper.homepageUrl('example.com')).toBe('https://example.com');
+      mockGetIfNew.json.mock.mockImplementation(async (scheme) => (scheme === 'https' ? hit([]) : miss()));
+      assert.strictEqual(await fedwikiHelper.homepageUrl('example.com'), 'https://example.com');
     });
   });
 
@@ -255,18 +242,17 @@ describe('fedwiki-helper', () => {
     const DAY = 24 * 60 * 60 * 1000;
 
     beforeEach(async () => {
-      jest.useFakeTimers();
-      jest.setSystemTime(NOW);
+      mock.timers.enable({ apis: ['Date'], now: NOW });
       // fetchSiteFeed reads & writes the all-feeds cache, which must be non-empty.
       await fedwikiHelper.saveAllFeeds({ 'seed.com': { text: 'seed.com' } });
     });
 
     afterEach(() => {
-      jest.useRealTimers();
+      mock.timers.reset();
     });
 
     it('builds a site feed from the sitemap and records the feed as active', async () => {
-      mockGetIfNew.json.mockImplementation(async (scheme, domain, path) => {
+      mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => {
         if (path === 'system/sitemap.json') {
           return hit([{ slug: 'recent-page', title: 'Recent', date: NOW - DAY }]);
         }
@@ -278,23 +264,23 @@ describe('fedwiki-helper', () => {
 
       const feed = await fedwikiHelper.fetchSiteFeed('example.com', Cacheism.Status.onlyFresh);
 
-      expect(feed.isHit).toBe(true);
-      expect(feed.data.title).toBe('example.com');
-      expect(feed.data.link).toBe('http://example.com/');
+      assert.strictEqual(feed.isHit, true);
+      assert.strictEqual(feed.data.title, 'example.com');
+      assert.strictEqual(feed.data.link, 'http://example.com/');
       const items = Object.values(feed.data.items);
-      expect(items).toHaveLength(1);
-      expect(items[0].title).toBe('Recent');
-      expect(items[0].text).toBe('a synopsis');
-      expect(items[0].link).toBe('http://example.com/view/welcome-visitors/view/recent-page');
-      expect(items[0].guid).toBe(`http://example.com/recent-page.html#${NOW - DAY}`);
+      assert.strictEqual(items.length, 1);
+      assert.strictEqual(items[0].title, 'Recent');
+      assert.strictEqual(items[0].text, 'a synopsis');
+      assert.strictEqual(items[0].link, 'http://example.com/view/welcome-visitors/view/recent-page');
+      assert.strictEqual(items[0].guid, `http://example.com/recent-page.html#${NOW - DAY}`);
 
       // The feed is registered as active in the all-feeds list.
       const all = await fedwikiHelper.fetchAllFeeds();
-      expect(all.data['example.com'].active).toBe(true);
+      assert.strictEqual(all.data['example.com'].active, true);
     });
 
     it('returns a Miss and marks the feed inactive when the sitemap is invalid', async () => {
-      mockGetIfNew.json.mockImplementation(async (scheme, domain, path) => {
+      mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => {
         if (path === 'system/sitemap.json') return hit({ not: 'an array' });
         return miss();
       });
@@ -303,10 +289,10 @@ describe('fedwiki-helper', () => {
 
       // The callback returns `existing` (a Miss for the empty cache); cacheism 3.0.1
       // honors a returned Miss, so the result is a real Miss.
-      expect(feed.isMiss).toBe(true);
+      assert.strictEqual(feed.isMiss, true);
       // The feed is recorded as inactive in the all-feeds list.
       const all = await fedwikiHelper.fetchAllFeeds();
-      expect(all.data['example.com'].active).toBe(false);
+      assert.strictEqual(all.data['example.com'].active, false);
     });
   });
 
@@ -314,13 +300,12 @@ describe('fedwiki-helper', () => {
     const NOW = new Date('2022-06-15T00:00:00.000Z').getTime();
 
     beforeEach(async () => {
-      jest.useFakeTimers();
-      jest.setSystemTime(NOW);
+      mock.timers.enable({ apis: ['Date'], now: NOW });
       await fedwikiHelper.saveAllFeeds({ 'existing.com': { text: 'existing.com' } });
     });
 
     afterEach(() => {
-      jest.useRealTimers();
+      mock.timers.reset();
     });
 
     function onlineLog(data) {
@@ -328,30 +313,26 @@ describe('fedwiki-helper', () => {
     }
 
     it('does nothing when the online log is a miss', async () => {
-      mockGetIfNew.text.mockResolvedValue(miss());
+      mockGetIfNew.text.mock.mockImplementation(async () => (miss()));
 
       const result = await fedwikiHelper.mergeSearchRoster();
 
-      expect(result).toEqual([]);
+      assert.deepStrictEqual(result, []);
     });
 
     it('adds new domains from the log, skipping comments and known domains', async () => {
-      mockGetIfNew.text.mockResolvedValue(
-        onlineLog('#comment\n\nfoo\tnew.com\nbar\texisting.com')
-      );
+      mockGetIfNew.text.mock.mockImplementation(async () => (onlineLog('#comment\n\nfoo\tnew.com\nbar\texisting.com')));
       // homepageUrl -> fetchSitemap needs a sitemap response.
-      mockGetIfNew.json.mockResolvedValue(hit([]));
+      mockGetIfNew.json.mock.mockImplementation(async () => (hit([])));
 
       await fedwikiHelper.mergeSearchRoster();
 
       // cacheOnFail fetches every time; a cache-only status would never see new sites.
-      expect(mockGetIfNew.text).toHaveBeenCalledWith(
-        'http', 'search.federatedwiki.org:3030', 'logs/online', Cacheism.Status.cacheOnFail
-      );
+      assertCalledWith(mockGetIfNew.text, 'http', 'search.federatedwiki.org:3030', 'logs/online', Cacheism.Status.cacheOnFail);
       const all = await fedwikiHelper.fetchAllFeeds();
-      expect(all.data['new.com']).toBeDefined();
-      expect(all.data['new.com'].active).toBe(true);
-      expect(all.data['new.com'].xmlUrl).toContain('new.com');
+      assert.notStrictEqual(all.data['new.com'], undefined);
+      assert.strictEqual(all.data['new.com'].active, true);
+      assert.ok(all.data['new.com'].xmlUrl.includes('new.com'));
     });
   });
 });

@@ -1,32 +1,22 @@
+const assert = require('node:assert');
+const { beforeEach, describe, it, mock } = require('node:test');
+const { resetModules } = require('./setup');
 const { Cacheism } = require('@andrewshell/cacheism');
-
-// fedwiki-helper is the data layer; mock it so feed-helper is tested in isolation.
-jest.mock('../lib/fedwiki-helper');
-
-// cloudPing makes a real network call; stub only that, keep buildRss real.
-jest.mock('../lib/rss', () => {
-  const actual = jest.requireActual('../lib/rss');
-  return { ...actual, cloudPing: jest.fn() };
-});
-
-// Quiet logging (resetModules re-requires lib/log, so test/setup.js is not enough).
-jest.mock('../lib/log', () => ({
-  info: jest.fn(),
-  notice: jest.fn(),
-  warn: jest.fn(),
-  error: jest.fn(),
-}));
 
 let feedHelper;
 let fedwikiHelper;
 let rss;
 
+// fedwiki-helper is the data layer and cloudPing uses the network. Stub them on
+// their modules, so feed-helper runs in isolation with the real RSS and OPML code.
 function reload() {
-  jest.resetModules();
-  const c = require('@andrewshell/cacheism');
-  c.Cacheism.store.filesystem = c.Cacheism.store.memory;
+  resetModules();
   fedwikiHelper = require('../lib/fedwiki-helper');
+  for (const name of Object.keys(fedwikiHelper)) {
+    mock.method(fedwikiHelper, name, () => undefined);
+  }
   rss = require('../lib/rss');
+  mock.method(rss, 'cloudPing', async () => {});
   feedHelper = require('../lib/feed-helper');
 }
 
@@ -45,79 +35,79 @@ function feedEntry(domain, active = true) {
 
 beforeEach(() => {
   reload();
-  fedwikiHelper.fetchAllFeeds.mockResolvedValue({ data: {}, etag: 'etag', cached: false });
-  fedwikiHelper.saveAllFeeds.mockResolvedValue();
-  fedwikiHelper.homepageUrl.mockImplementation(async (domain) => `http://${domain}`);
+  fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({ data: {}, etag: 'etag', cached: false }));
+  fedwikiHelper.saveAllFeeds.mock.mockImplementation(async () => {});
+  fedwikiHelper.homepageUrl.mock.mockImplementation(async (domain) => `http://${domain}`);
 });
 
 describe('feed-helper', () => {
   describe('fetchAllFeeds', () => {
     it('renders every feed as an OPML subscription list', async () => {
-      fedwikiHelper.fetchAllFeeds.mockResolvedValue({
+      fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({
         data: { 'a.com': feedEntry('a.com'), 'b.com': feedEntry('b.com') },
         etag: 'etag',
         cached: false,
-      });
+      }));
 
       const list = await feedHelper.fetchAllFeeds();
 
-      expect(typeof list.data).toBe('string');
-      expect(list.data).toContain('All Federated Wiki Feeds');
-      expect(list.data).toContain('a.com');
-      expect(list.data).toContain('b.com');
-      expect(list.cached).toBe(false);
+      assert.strictEqual(typeof list.data, 'string');
+      assert.ok(list.data.includes('All Federated Wiki Feeds'));
+      assert.ok(list.data.includes('a.com'));
+      assert.ok(list.data.includes('b.com'));
+      assert.strictEqual(list.cached, false);
     });
   });
 
   describe('fetchActiveFeeds', () => {
     it('includes only feeds flagged active', async () => {
-      fedwikiHelper.fetchAllFeeds.mockResolvedValue({
+      fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({
         data: { 'active.com': feedEntry('active.com', true), 'idle.com': feedEntry('idle.com', false) },
         etag: 'etag',
         cached: false,
-      });
+      }));
 
       const list = await feedHelper.fetchActiveFeeds();
 
-      expect(list.data).toContain('Active Federated Wiki Feeds');
-      expect(list.data).toContain('active.com');
-      expect(list.data).not.toContain('idle.com');
+      assert.ok(list.data.includes('Active Federated Wiki Feeds'));
+      assert.ok(list.data.includes('active.com'));
+      assert.ok(!list.data.includes('idle.com'));
     });
   });
 
   describe('fetchPeersOpml', () => {
     it('builds an OPML list of a domain\'s peers', async () => {
-      fedwikiHelper.fetchPeers.mockResolvedValue({
+      fedwikiHelper.fetchPeers.mock.mockImplementation(async () => ({
         isHit: true,
         isMiss: false,
         cached: false,
         data: ['peer1.com', 'peer2.com'],
-      });
+      }));
 
       const result = await feedHelper.fetchPeersOpml('example.com', Cacheism.Status.onlyFresh);
 
-      expect(result.data).toContain('Peers of example.com');
-      expect(result.data).toContain('peer1.com');
-      expect(result.data).toContain('peer2.com');
-      expect(fedwikiHelper.saveAllFeeds).toHaveBeenCalled();
+      assert.ok(result.data.includes('Peers of example.com'));
+      assert.ok(result.data.includes('peer1.com'));
+      assert.ok(result.data.includes('peer2.com'));
+      assert.ok(fedwikiHelper.saveAllFeeds.mock.callCount() > 0);
     });
   });
 
   describe('fetchRosterOpml', () => {
     it('builds an OPML list from a roster, escaping the description', async () => {
-      fedwikiHelper.fetchRoster.mockResolvedValue({
+      fedwikiHelper.fetchRoster.mock.mockImplementation(async () => ({
         isHit: true,
         isMiss: false,
         cached: false,
         data: { title: 'Team Roster', description: 'Us & Them', domains: ['member.com'] },
-      });
+      }));
 
       const result = await feedHelper.fetchRosterOpml('example.com', 'team', Cacheism.Status.onlyFresh);
 
-      expect(result.data).toContain('Team Roster');
-      expect(result.data).toContain('member.com');
+      assert.ok(result.data.includes('Team Roster'));
+      assert.ok(result.data.includes('member.com'));
       // buildOpml turns & into &amp;
-      expect(result.data).toContain('Us &amp; Them');
+      assert.ok(result.data.includes('Us &amp; Them'));
     });
   });
 
@@ -142,84 +132,81 @@ describe('feed-helper', () => {
     }
 
     it('builds a River of News with rendered item bodies', async () => {
-      fedwikiHelper.fetchAllFeeds.mockResolvedValue({
+      fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({
         data: { 'a.com': feedEntry('a.com', true), 'b.com': feedEntry('b.com', true) },
         etag: 'etag',
         cached: false,
-      });
-      fedwikiHelper.fetchSiteFeed.mockImplementation(async (domain) =>
+      }));
+      fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async (domain) =>
         domain === 'a.com'
           ? siteFeedWithItem('a.com', 'Hello World', 'See [[Some Page]] and [http://x.com a link]', '2022-01-02T00:00:00.000Z', 'guid-a')
-          : siteFeedWithItem('b.com', 'Second', 'plain', '2022-01-01T00:00:00.000Z', 'guid-b')
-      );
+          : siteFeedWithItem('b.com', 'Second', 'plain', '2022-01-01T00:00:00.000Z', 'guid-b'));
 
       const river = await feedHelper.fetchRiver('Test River', ['a.com', 'b.com']);
 
-      expect(river.data.metadata.name).toBe('Test River');
+      assert.strictEqual(river.data.metadata.name, 'Test River');
       const feeds = river.data.updatedFeeds.updatedFeed;
       // Both feeds are present, newest first; the trailing block is no longer dropped.
-      expect(feeds).toHaveLength(2);
-      expect(feeds.map((f) => f.feedTitle)).toEqual(['a.com', 'b.com']);
-      expect(feeds[0].item).toHaveLength(1);
+      assert.strictEqual(feeds.length, 2);
+      assert.deepStrictEqual(feeds.map((f) => f.feedTitle), ['a.com', 'b.com']);
+      assert.strictEqual(feeds[0].item.length, 1);
       const item = feeds[0].item[0];
-      expect(item.title).toBe('Hello World');
-      expect(item.id).toBe('guid-a');
+      assert.strictEqual(item.title, 'Hello World');
+      assert.strictEqual(item.id, 'guid-a');
       // resolveLinks turns [[Some Page]] into an internal anchor (appended to the
       // item link) and [http://... a link] into an external nofollow anchor.
-      expect(item.body).toContain('<a href="http://a.com/view/welcome-visitors/view/guid-a/view/some-page">Some Page</a>');
-      expect(item.body).toContain('<a href="http://x.com" rel="nofollow">a link</a>');
+      assert.ok(item.body.includes('<a href="http://a.com/view/welcome-visitors/view/guid-a/view/some-page">Some Page</a>'));
+      assert.ok(item.body.includes('<a href="http://x.com" rel="nofollow">a link</a>'));
     });
 
     it('includes the only feed group for a single-domain river', async () => {
-      fedwikiHelper.fetchAllFeeds.mockResolvedValue({
+      fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({
         data: { 'a.com': feedEntry('a.com', true) },
         etag: 'etag',
         cached: false,
-      });
-      fedwikiHelper.fetchSiteFeed.mockResolvedValue(
-        siteFeedWithItem('a.com', 'Solo', 'just one', '2022-01-02T00:00:00.000Z', 'guid-a')
-      );
+      }));
+      fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async () => (siteFeedWithItem('a.com', 'Solo', 'just one', '2022-01-02T00:00:00.000Z', 'guid-a')));
 
       const river = await feedHelper.fetchRiver('Solo River', ['a.com']);
 
       const feeds = river.data.updatedFeeds.updatedFeed;
-      expect(feeds).toHaveLength(1);
-      expect(feeds[0].feedTitle).toBe('a.com');
-      expect(feeds[0].item).toHaveLength(1);
-      expect(feeds[0].item[0].title).toBe('Solo');
+      assert.strictEqual(feeds.length, 1);
+      assert.strictEqual(feeds[0].feedTitle, 'a.com');
+      assert.strictEqual(feeds[0].item.length, 1);
+      assert.strictEqual(feeds[0].item[0].title, 'Solo');
     });
 
-    it.each([
+    for (const [name, text] of [
       ['external link text', '[http://x.com <img src=x onerror=alert(1)>]'],
       ['internal link text', '[[<img src=x onerror=alert(1)>]]'],
       ['external link href', '[http://x.com"onmouseover="alert(1) hover]'],
-    ])('strips active markup from %s', async (_name, text) => {
-      fedwikiHelper.fetchAllFeeds.mockResolvedValue({
+    ]) it(`strips active markup from ${name}`, async () => {
+      fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({
         data: { 'a.com': feedEntry('a.com', true) },
         etag: 'etag',
         cached: false,
-      });
+      }));
 
       for (const type of ['markdown', 'html', 'paragraph']) {
         const feed = siteFeedWithItem('a.com', 'Attack', text, '2022-01-02T00:00:00.000Z', 'guid-a');
         feed.data.items['guid-a'].type = type;
-        fedwikiHelper.fetchSiteFeed.mockResolvedValue(feed);
+        fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async () => (feed));
 
         const river = await feedHelper.fetchRiver('River', ['a.com']);
 
         const { body } = river.data.updatedFeeds.updatedFeed[0].item[0];
-        expect(body).toContain('<a ');
-        expect(body).not.toMatch(/<(img|script)\b|<[^>]*\bon\w+\s*=/i);
+        assert.ok(body.includes('<a '));
+        assert.doesNotMatch(body, /<(img|script)\b|<[^>]*\bon\w+\s*=/i);
       }
     });
 
     it('renders markdown, html and plain-text item bodies', async () => {
-      fedwikiHelper.fetchAllFeeds.mockResolvedValue({
+      fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({
         data: { 'a.com': feedEntry('a.com', true), 'z.com': feedEntry('z.com', true) },
         etag: 'etag',
         cached: false,
-      });
-      fedwikiHelper.fetchSiteFeed.mockImplementation(async (domain) => {
+      }));
+      fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async (domain) => {
         if (domain === 'a.com') {
           return {
             isHit: true,
@@ -246,25 +233,42 @@ describe('feed-helper', () => {
       const byTitle = Object.fromEntries(items.map((i) => [i.title, i.body]));
 
       // markdown: heading renderer is overridden to <h3>
-      expect(byTitle.md).toContain('<h3>Heading</h3>');
+      assert.ok(byTitle.md.includes('<h3>Heading</h3>'));
       // html: sanitize-html keeps <b> and strips <script>
-      expect(byTitle.html).toContain('<b>bold</b>');
-      expect(byTitle.html).not.toContain('<script>');
+      assert.ok(byTitle.html.includes('<b>bold</b>'));
+      assert.ok(!byTitle.html.includes('<script>'));
       // default/plain: newlines become <br />
-      expect(byTitle.plain).toContain('line1<br />line2');
+      assert.ok(byTitle.plain.includes('line1<br />line2'));
+    });
+
+    it('shows markdown as plain text when it is nested too deeply to parse', async () => {
+      fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({
+        data: { 'a.com': feedEntry('a.com', true) },
+        etag: 'etag',
+        cached: false,
+      }));
+      fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async () =>
+        siteFeedWithItem('a.com', 'Deep', `${'> '.repeat(20000)}end`, '2022-01-02T00:00:00.000Z', 'guid-a')
+      );
+
+      const river = await feedHelper.fetchRiver('River', ['a.com']);
+
+      const { body } = river.data.updatedFeeds.updatedFeed[0].item[0];
+      assert.ok(body.startsWith('&gt; &gt; '));
+      assert.ok(body.endsWith('end'));
     });
 
     it('skips domains that are inactive or unknown', async () => {
-      fedwikiHelper.fetchAllFeeds.mockResolvedValue({
+      fedwikiHelper.fetchAllFeeds.mock.mockImplementation(async () => ({
         data: { 'idle.com': feedEntry('idle.com', false) },
         etag: 'etag',
         cached: false,
-      });
+      }));
 
       const river = await feedHelper.fetchRiver('Empty River', ['idle.com', 'missing.com']);
 
-      expect(river.data.updatedFeeds.updatedFeed).toEqual([]);
-      expect(fedwikiHelper.fetchSiteFeed).not.toHaveBeenCalled();
+      assert.deepStrictEqual(river.data.updatedFeeds.updatedFeed, []);
+      assert.strictEqual(fedwikiHelper.fetchSiteFeed.mock.callCount(), 0);
     });
   });
 
@@ -305,40 +309,40 @@ describe('feed-helper', () => {
     }
 
     it('renders the site feed as RSS XML', async () => {
-      fedwikiHelper.fetchSiteFeed.mockResolvedValue(siteFeed());
+      fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async () => (siteFeed()));
 
       const result = await feedHelper.fetchSiteRss('a.com', Cacheism.Status.preferCache);
 
-      expect(typeof result.data).toBe('string');
-      expect(result.data).toContain('<rss');
-      expect(result.data).toContain('First Post');
-      expect(result.cached).toBe(true);
+      assert.strictEqual(typeof result.data, 'string');
+      assert.ok(result.data.includes('<rss'));
+      assert.ok(result.data.includes('First Post'));
+      assert.strictEqual(result.cached, true);
     });
 
     it('passes through a missed site feed', async () => {
-      fedwikiHelper.fetchSiteFeed.mockResolvedValue({ isHit: false, isMiss: true, cacheName: 'a.com/feed.json' });
+      fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async () => ({ isHit: false, isMiss: true, cacheName: 'a.com/feed.json' }));
 
       const result = await feedHelper.fetchSiteRss('a.com', Cacheism.Status.preferCache);
 
-      expect(result.isMiss).toBe(true);
+      assert.strictEqual(result.isMiss, true);
     });
 
     it('returns a Miss when the feed has no rssCloud block', async () => {
       const feed = siteFeed();
       delete feed.data.rssCloud;
-      fedwikiHelper.fetchSiteFeed.mockResolvedValue(feed);
+      fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async () => (feed));
 
       const result = await feedHelper.fetchSiteRss('a.com', Cacheism.Status.preferCache);
 
-      expect(result.isMiss).toBe(true);
+      assert.strictEqual(result.isMiss, true);
     });
 
     it('pings rsscloud when the feed is freshly built', async () => {
-      fedwikiHelper.fetchSiteFeed.mockResolvedValue(siteFeed({ cached: false }));
+      fedwikiHelper.fetchSiteFeed.mock.mockImplementation(async () => (siteFeed({ cached: false })));
 
       await feedHelper.fetchSiteRss('a.com', Cacheism.Status.preferCache);
 
-      expect(rss.cloudPing).toHaveBeenCalled();
+      assert.ok(rss.cloudPing.mock.callCount() > 0);
     });
   });
 });
