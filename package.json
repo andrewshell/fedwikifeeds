@@ -27,12 +27,11 @@
   },
   "homepage": "https://github.com/andrewshell/fedwikifeeds#readme",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "dependencies": {
     "@andrewshell/cacheism": "^3.0.1",
     "csv": "^6.0.5",
-    "daverss": "^0.5.30",
     "dayjs": "^1.10.7",
     "dotenv": "^10.0.0",
     "etag": "^1.8.1",
@@ -40,9 +39,7 @@
     "hbs": "^4.4.0",
     "http-errors": "~1.6.3",
     "md": "^0.6.0",
-    "node-fetch": "^2.6.6",
     "npmlog": "^7.0.1",
-    "opml": "^0.5.2",
     "sanitize-html": "^2.7.2"
   },
   "devDependencies": {

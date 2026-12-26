@@ -1,6 +1,5 @@
-jest.mock('node-fetch', () => jest.fn());
+const fetch = global.fetch = jest.fn();
 
-const fetch = require('node-fetch');
 const { Cacheism } = require('@andrewshell/cacheism');
 const factory = require('../lib/get-if-new');
 const log = require('../lib/log');
@@ -14,7 +13,7 @@ const START = new Date('2022-01-01T00:00:00.000Z').getTime();
 // failure with an EMPTY cache the caller now receives a real Miss. The populated-cache
 // paths return the real cached Hit.
 
-// Build a minimal node-fetch-style Response.
+// Build a minimal fetch Response.
 function response(status, body, etag) {
   return {
     status,
