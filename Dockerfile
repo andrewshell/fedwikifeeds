@@ -1,12 +1,12 @@
 # Production dependencies are plain JavaScript, so one install serves every platform.
-FROM --platform=$BUILDPLATFORM node:24.24.0 AS dependencies
+FROM --platform=$BUILDPLATFORM node:26.15.1 AS dependencies
 
 WORKDIR /app
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-FROM node:24.24.0 AS runtime
+FROM node:26.15.1 AS runtime
 
 WORKDIR /app
 
