@@ -189,6 +189,30 @@ describe('feed-helper', () => {
       expect(feeds[0].item[0].title).toBe('Solo');
     });
 
+    it.each([
+      ['external link text', '[http://x.com <img src=x onerror=alert(1)>]'],
+      ['internal link text', '[[<img src=x onerror=alert(1)>]]'],
+      ['external link href', '[http://x.com"onmouseover="alert(1) hover]'],
+    ])('strips active markup from %s', async (_name, text) => {
+      fedwikiHelper.fetchAllFeeds.mockResolvedValue({
+        data: { 'a.com': feedEntry('a.com', true) },
+        etag: 'etag',
+        cached: false,
+      });
+
+      for (const type of ['markdown', 'html', 'paragraph']) {
+        const feed = siteFeedWithItem('a.com', 'Attack', text, '2022-01-02T00:00:00.000Z', 'guid-a');
+        feed.data.items['guid-a'].type = type;
+        fedwikiHelper.fetchSiteFeed.mockResolvedValue(feed);
+
+        const river = await feedHelper.fetchRiver('River', ['a.com']);
+
+        const { body } = river.data.updatedFeeds.updatedFeed[0].item[0];
+        expect(body).toContain('<a ');
+        expect(body).not.toMatch(/<(img|script)\b|<[^>]*\bon\w+\s*=/i);
+      }
+    });
+
     it('renders markdown, html and plain-text item bodies', async () => {
       fedwikiHelper.fetchAllFeeds.mockResolvedValue({
         data: { 'a.com': feedEntry('a.com', true), 'z.com': feedEntry('z.com', true) },
