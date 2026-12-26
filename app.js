@@ -76,21 +76,18 @@ function arrayChunks(items, num) {
   return chunks;
 }
 
-// let lastDay = 0; // used by the disabled daily discovery below
-let peerDomains = [], inactiveFeedChunks = [], watchedRosters = [];
+let lastDay = 0, peerDomains = [], inactiveFeedChunks = [], watchedRosters = [];
 
 everyMinute(async (expectedCycleTime) => {
   let domain, homepage, feed, roster;
 
   log.info(logPrefix, 'everyMinute: %s', new Date(expectedCycleTime));
 
-  // Daily new-site discovery, disabled until we know what happened to
-  // search.fed.wiki.org:3030 (timing out as of 2026-12-26). Before re-enabling,
-  // note that mergeSearchRoster uses onlyCache, so it never actually fetches.
-  // if (expectedCycleTime > lastDay + 86400000) {
-  //   await fedwikiHelper.mergeSearchRoster();
-  //   lastDay = expectedCycleTime;
-  // }
+  // Daily
+  if (expectedCycleTime > lastDay + 86400000) {
+    await fedwikiHelper.mergeSearchRoster();
+    lastDay = expectedCycleTime;
+  }
 
   if (0 === peerDomains.length) {
     peerDomains = await fedwikiHelper.fetchAllPeerDomains();
