@@ -138,6 +138,10 @@ everyMinute(async (expectedCycleTime) => {
   for (const feed of allFeeds) {
     await feedHelper.fetchSiteRss(feed.text, Cacheism.Status.cacheOnFail);
   }
+
+  for (const suggestion of fedwikiHelper.takeSuggestions(20)) {
+    await feedHelper.fetchSiteRss(suggestion, Cacheism.Status.cacheOnFail);
+  }
 });
 
 module.exports = app;

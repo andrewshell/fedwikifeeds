@@ -136,6 +136,18 @@ describe('fedwiki-helper', () => {
       assert.strictEqual(peers.isHit, true);
       assert.deepStrictEqual(peers.data, ['example.com']);
     });
+
+    for (const [name, body] of [['no roll', {}], ['a null body', null], ['a roll that is not a list', { roll: 'x' }]]) {
+      it(`falls back to a self-roll for ${name}`, async () => {
+        mockGetIfNew.json.mock.mockImplementation(async () => hit(body));
+        assert.deepStrictEqual((await fedwikiHelper.fetchPeers('example.com')).data, ['example.com']);
+      });
+    }
+
+    it('skips roll entries that are not wiki domains', async () => {
+      mockGetIfNew.json.mock.mockImplementation(async () => hit({ roll: [null, {}, { site: 7 }, { site: 'localhost' }, { site: 'p1.com' }] }));
+      assert.deepStrictEqual((await fedwikiHelper.fetchPeers('example.com')).data, ['p1.com']);
+    });
   });
 
   describe('fetchReferences', () => {
@@ -167,6 +179,14 @@ describe('fedwiki-helper', () => {
       assert.strictEqual(roster.data.description, 'a.com\nb.com\nlocalhost:3000');
       assert.deepStrictEqual(roster.data.domains, ['a.com', 'b.com', 'localhost:3000']);
     });
+
+    for (const [name, body] of [['a null body', null], ['no story', { title: 'T' }], ['bad story items', { story: [null, { type: 'roster' }] }]]) {
+      it(`returns no domains for ${name}`, async () => {
+        mockGetIfNew.json.mock.mockImplementation(async () => hit(body));
+        assert.deepStrictEqual((await fedwikiHelper.fetchRoster('example.com', 'team')).data.domains, []);
+        assert.deepStrictEqual((await fedwikiHelper.fetchReferences('example.com', 'team')).data, []);
+      });
+    }
 
     it('inlines a nested ROSTER reference', async () => {
       mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => {
@@ -213,6 +233,30 @@ describe('fedwiki-helper', () => {
       assert.strictEqual(sitemap.data.length, 1);
       assert.strictEqual(sitemap.data[0].slug, 'recent-page');
       assert.deepStrictEqual(sitemap.data[0].story, [{ text: 'hello', type: 'markdown' }]);
+    });
+
+    it('returns a Miss when the wiki does not answer', async () => {
+      mockGetIfNew.json.mock.mockImplementation(async () => miss());
+      assert.strictEqual((await fedwikiHelper.fetchSitemap('example.com')).isMiss, true);
+    });
+
+    for (const [cached, expected] of [[true, Cacheism.Status.preferCache], [false, Cacheism.Status.cacheOnFail]]) {
+      it(`${cached ? 'reuses cached pages when' : 'fetches pages again unless'} the sitemap is unchanged`, async () => {
+        mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => (
+          path === 'system/sitemap.json' ? { ...hit([{ slug: 'recent', date: NOW - DAY }]), cached } : hit({ story: [] })
+        ));
+        await fedwikiHelper.fetchSitemap('example.com', Cacheism.Status.cacheOnFail);
+        assertCalledWith(mockGetIfNew.json, 'http', 'example.com', 'recent.json', expected);
+      });
+    }
+
+    it('fetches only the 100 newest pages', async () => {
+      const pages = Array.from({ length: 150 }, (_, i) => ({ slug: `p${i}`, date: NOW - 1000 * (150 - i) }));
+      mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => hit(path === 'system/sitemap.json' ? pages : { story: [] }));
+      const { data } = await fedwikiHelper.fetchSitemap('example.com');
+      assert.strictEqual(data.length, 100);
+      assert.strictEqual(data[0].slug, 'p149');
+      assert.strictEqual(mockGetIfNew.json.mock.callCount(), 101);
     });
 
     it('returns a Miss when the sitemap is not an array', async () => {
@@ -279,7 +323,17 @@ describe('fedwiki-helper', () => {
       assert.strictEqual(all.data['example.com'].active, true);
     });
 
-    it('returns a Miss and marks the feed inactive when the sitemap is invalid', async () => {
+    it('does not add a domain that does not answer', async () => {
+      mockGetIfNew.json.mock.mockImplementation(async () => miss());
+
+      const feed = await fedwikiHelper.fetchSiteFeed('made-up.com', Cacheism.Status.cacheOnFail);
+
+      assert.strictEqual(feed.isMiss, true);
+      assert.deepStrictEqual(Object.keys((await fedwikiHelper.fetchAllFeeds()).data), ['seed.com']);
+    });
+
+    it('returns a Miss and marks a known feed inactive when the sitemap is invalid', async () => {
+      await fedwikiHelper.saveAllFeeds({ 'example.com': { text: 'example.com', active: true } });
       mockGetIfNew.json.mock.mockImplementation(async (scheme, domain, path) => {
         if (path === 'system/sitemap.json') return hit({ not: 'an array' });
         return miss();
@@ -293,6 +347,24 @@ describe('fedwiki-helper', () => {
       // The feed is recorded as inactive in the all-feeds list.
       const all = await fedwikiHelper.fetchAllFeeds();
       assert.strictEqual(all.data['example.com'].active, false);
+    });
+  });
+
+  describe('suggestFeeds / takeSuggestions', () => {
+    beforeEach(() => fedwikiHelper.saveAllFeeds({ 'known.com': { text: 'known.com' } }));
+
+    it('hands out each new domain once and saves none of them', async () => {
+      await fedwikiHelper.suggestFeeds(['known.com', 'New.com', 'new.com', 'localhost:3000', 'other.com']);
+
+      assert.deepStrictEqual(fedwikiHelper.takeSuggestions(1), ['new.com']);
+      assert.deepStrictEqual(fedwikiHelper.takeSuggestions(10), ['other.com']);
+      assert.deepStrictEqual(fedwikiHelper.takeSuggestions(10), []);
+      assert.deepStrictEqual(Object.keys((await fedwikiHelper.fetchAllFeeds()).data), ['known.com']);
+    });
+
+    it('keeps at most 1000 domains waiting', async () => {
+      await fedwikiHelper.suggestFeeds(Array.from({ length: 1500 }, (_, i) => `w${i}.com`));
+      assert.strictEqual(fedwikiHelper.takeSuggestions(5000).length, 1000);
     });
   });
 
