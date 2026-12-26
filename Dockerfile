@@ -1,4 +1,5 @@
-FROM node:24.24.0 AS dependencies
+# Production dependencies are plain JavaScript, so one install serves every platform.
+FROM --platform=$BUILDPLATFORM node:24.24.0 AS dependencies
 
 WORKDIR /app
 
